@@ -78,7 +78,7 @@ EXTRACTOR_V_RATIO = 1
 # Tỉ lệ chiều cao của vùng cắt bỏ từ phía trên của ô (ví dụ: để loại bỏ "Chữ ký lần thứ X")
 # - Tăng: Loại bỏ nhãn (label) và nhiễu biên trên sạch hơn, nhưng dễ cắt mất phần trên của chữ ký.
 # - Giảm: Giữ toàn vẹn chữ ký, nhưng dễ bị dính chữ in sẵn trong ô.
-TOP_CUT_RATIO = 0.13
+TOP_CUT_RATIO = 0.115
 BOTTOM_CUT_RATIO = 0.02
 LEFT_CUT_RATIO = 0.01
 RIGHT_CUT_RATIO = 0.01

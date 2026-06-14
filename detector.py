@@ -20,7 +20,7 @@ import cv2
 import typing
 import numpy as np
 
-from utils import four_point_transform
+from utils import four_point_transform, order_points
 from config import DETECTOR_H_RATIO, DETECTOR_V_RATIO
 
 
@@ -175,10 +175,39 @@ class TableDetector:
         Xoay và cắt bảng dựa trên Minimum Area Rectangle để khử nghiêng (deskew).
         """
         rect = cv2.minAreaRect(contour)  # type: ignore
+        (center, size, angle_orig) = rect
+
+        # Đảm bảo bảng luôn ở dạng Landscape (Rộng > Cao)
+        width, height = size
+        if width < height:
+            rect = (center, (height, width), angle_orig - 90)
+
         box = cv2.boxPoints(rect)  # type: ignore
-        pts = box.astype("float32")  # type: ignore
-        # Sử dụng lại logic four_point_transform để xoay thẳng và crop
-        return four_point_transform(image, pts), box
+        pts_ordered = order_points(box.astype("float32"))
+
+        # Tính góc xoay tương tự logic trong detect() để đồng bộ
+        dx = pts_ordered[1][0] - pts_ordered[0][0]
+        dy = pts_ordered[1][1] - pts_ordered[0][1]
+        angle = np.degrees(np.arctan2(dy, dx))
+
+        # Xoay Affine để nhất quán với logic trong detect() và bảo toàn hình học
+        (h_img, w_img) = image.shape[:2]
+        M = cv2.getRotationMatrix2D((w_img // 2, h_img // 2), angle, 1.0)
+        rotated = cv2.warpAffine(
+            image, M, (w_img, h_img), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+        # Tính toán lại vùng crop sau khi xoay
+        ones = np.ones(shape=(len(pts_ordered), 1))
+        pts_ones = np.hstack([pts_ordered, ones])
+        transformed_pts = M.dot(pts_ones.T).T
+        x, y, w_box, h_box = cv2.boundingRect(transformed_pts.astype(np.int32))
+
+        # Kiểm tra biên an toàn khi crop
+        y1, y2 = max(0, y), min(h_img, y + h_box)
+        x1, x2 = max(0, x), min(w_img, x + w_box)
+        warped = rotated[y1:y2, x1:x2]
+
+        return warped, pts_ordered, angle
 
     # ==================================================
     def detect(
@@ -197,7 +226,8 @@ class TableDetector:
             "vertical": vert,
             "contour": None,
             "method": None,
-            "points": None
+            "points": None,
+            "angle": 0.0
         }
 
         contours = self.find_table_contour(table_mask)
@@ -209,15 +239,52 @@ class TableDetector:
 
         res["contour"] = table
 
-        # Luôn sử dụng Deskew để xoay thẳng bảng dựa trên góc nghiêng.
-        # Tránh dùng Perspective Transform vì nó làm biến dạng hình học của chữ ký (co dãn không đều).
-        deskewed, deskew_box = self.deskew_crop(
+        # Chiến lược mới: Ưu tiên lấy góc từ 4 đỉnh (Perspective corners)
+        # nhưng chỉ thực hiện xoay Affine để bảo toàn hình học chữ ký.
+        peri = cv2.arcLength(table, True)
+        approx = cv2.approxPolyDP(table, 0.02 * peri, True)
+
+        if len(approx) == 4:
+            pts = np.array([p[0] for p in approx], dtype=np.float32)
+            pts_ordered = order_points(pts)
+
+            # Tính góc xoay dựa trên cạnh trên của bảng (điểm 0 đến điểm 1)
+            dx = pts_ordered[1][0] - pts_ordered[0][0]
+            dy = pts_ordered[1][1] - pts_ordered[0][1]
+            angle = np.degrees(np.arctan2(dy, dx))
+
+            # Xoay ảnh gốc để làm thẳng bảng (Affine rotation - không méo hình)
+            (h_img, w_img) = image.shape[:2]
+            M = cv2.getRotationMatrix2D((w_img // 2, h_img // 2), angle, 1.0)
+            rotated = cv2.warpAffine(
+                image, M, (w_img, h_img), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+            # Tính toán vị trí mới của bảng sau khi xoay để crop
+            ones = np.ones(shape=(len(pts_ordered), 1))
+            pts_ones = np.hstack([pts_ordered, ones])
+            transformed_pts = M.dot(pts_ones.T).T
+            x, y, w_box, h_box = cv2.boundingRect(
+                transformed_pts.astype(np.int32))
+
+            # Kiểm tra biên an toàn khi crop để tránh lỗi index ngoài phạm vi ảnh
+            y1, y2 = max(0, y), min(h_img, y + h_box)
+            x1, x2 = max(0, x), min(w_img, x + w_box)
+
+            res["table"] = rotated[y1:y2, x1:x2]
+            res["points"] = pts_ordered
+            res["angle"] = angle
+            res["method"] = "deskew_from_corners"
+            return res
+
+        # Fallback: Nếu không tìm thấy 4 góc rõ ràng, dùng minAreaRect (Deskew truyền thống)
+        deskewed, deskew_box, angle = self.deskew_crop(
             image,
             table,
         )
         res["table"] = deskewed
         res["deskew_box"] = deskew_box
         res["points"] = deskew_box
+        res["angle"] = angle
         res["method"] = "deskew"
         return res
 

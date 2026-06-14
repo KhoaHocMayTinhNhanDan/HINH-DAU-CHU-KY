@@ -23,21 +23,13 @@ def get_long_path(path):
     return path
 
 
-def rectify_document(image, contour):
+def rectify_document(image, angle):
     """
-    Xoay thẳng toàn bộ trang tài liệu dựa trên contour của bảng.
+    Xoay thẳng toàn bộ trang tài liệu dựa trên góc đã tính toán từ TableDetector.
+    Đảm bảo bảng được đưa về dạng Landscape (nằm ngang) để các bước sau xử lý ổn định.
     """
-    rect = cv2.minAreaRect(contour)
-    (center, size, angle) = rect
-
-    if size[0] < size[1]:
-        actual_angle = angle
-    else:
-        actual_angle = angle + 90
-
     (h_orig, w_orig) = image.shape[:2]
-    M_rot = cv2.getRotationMatrix2D(
-        (w_orig // 2, h_orig // 2), actual_angle, 1.0)
+    M_rot = cv2.getRotationMatrix2D((w_orig // 2, h_orig // 2), angle, 1.0)
 
     cos = np.abs(M_rot[0, 0])
     sin = np.abs(M_rot[0, 1])
@@ -210,7 +202,7 @@ def save_results(results, output_path, result_prefix="", debug_prefix="", source
 
         # --- Step 2: Xoay thẳng trang tài liệu (Deskew/Rectify) ---
         if det_res.get("contour") is not None:
-            rectified, M_rot = rectify_document(image, det_res["contour"])
+            rectified, M_rot = rectify_document(image, det_res.get("angle", 0))
             # Vẽ lưới tham chiếu mỏng để kiểm tra độ thẳng
             h_r, w_r = rectified.shape[:2]
             for y_coord in range(0, h_r, 100):
@@ -218,10 +210,12 @@ def save_results(results, output_path, result_prefix="", debug_prefix="", source
                          (w_r, y_coord), (210, 210, 210), 1)
 
             # Ánh xạ vùng bảng sang tọa độ mới để vẽ minh họa
-            pts = box.reshape(-1, 1, 2).astype(np.float32)
-            transformed_pts = cv2.transform(pts, M_rot)
-            cv2.drawContours(
-                rectified, [transformed_pts.astype(np.int32)], -1, (0, 0, 255), 4)
+            if det_res.get("points") is not None:
+                pts = det_res["points"].reshape(-1, 1, 2).astype(np.float32)
+                transformed_pts = cv2.transform(pts, M_rot)
+                cv2.drawContours(
+                    rectified, [transformed_pts.astype(np.int32)], -1, (0, 0, 255), 4)
+
             cv2.putText(rectified, "STEP 2: Rectified Page", (50, 100),
                         cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 5)
 
