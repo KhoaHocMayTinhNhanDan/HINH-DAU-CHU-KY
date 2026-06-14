@@ -26,6 +26,7 @@ from typing import List, Tuple
 # Projection utilities
 # =========================================================
 
+
 def merge_close_positions(
     positions: List[int],
     threshold: int = 10,
@@ -53,12 +54,14 @@ def merge_close_positions(
 
 def remove_duplicate_lines(
     lines: List[int],
-    distance: int = 10, # type: ignore
+    distance: int = 10,  # type: ignore
 ) -> List[int]:
     """Xóa line trùng. Ví dụ: [100,102,105,400] -> [102,400]"""
     return merge_close_positions(lines, threshold=distance)
 
 # =========================================================
+
+
 def find_projection_peaks(
     mask: np.ndarray,
     axis: int,
@@ -112,6 +115,7 @@ def order_points(
 
 # =========================================================
 
+
 def four_point_transform(
     image: np.ndarray,
     pts: np.ndarray,
@@ -125,7 +129,8 @@ def four_point_transform(
     heightA = np.linalg.norm(tr - br)
     heightB = np.linalg.norm(tl - bl)
     maxHeight = int(max(heightA, heightB))
-    dst = np.array([[0, 0], [maxWidth - 1, 0], [maxWidth - 1, maxHeight - 1], [0, maxHeight - 1]], dtype="float32")
+    dst = np.array([[0, 0], [maxWidth - 1, 0], [maxWidth - 1,
+                   maxHeight - 1], [0, maxHeight - 1]], dtype="float32")
     M = cv2.getPerspectiveTransform(rect, dst)
     warped = cv2.warpPerspective(image, M, (maxWidth, maxHeight))
     return warped
@@ -138,7 +143,7 @@ def four_point_transform(
 def sort_contours(
     contours,
     method="left-to-right",
-) -> Tuple[List[np.ndarray], List[Tuple[int, int, int, int]]]: # type: ignore
+) -> Tuple[List[np.ndarray], List[Tuple[int, int, int, int]]]:  # type: ignore
     """Sắp xếp contour."""
     reverse = False
     axis = 0
@@ -149,11 +154,11 @@ def sort_contours(
     if method == "bottom-to-top":
         axis = 1
         reverse = True
-    bounding_boxes = [cv2.boundingRect(c) for c in contours] # type: ignore
-    zipped = list(zip(contours, bounding_boxes)) # type: ignore
-    zipped.sort(key=lambda b: b[1][axis], reverse=reverse) # type: ignore
-    contours = [z[0] for z in zipped] # type: ignore
-    boxes = [z[1] for z in zipped] # type: ignore
+    bounding_boxes = [cv2.boundingRect(c) for c in contours]  # type: ignore
+    zipped = list(zip(contours, bounding_boxes))  # type: ignore
+    zipped.sort(key=lambda b: b[1][axis], reverse=reverse)  # type: ignore
+    contours = [z[0] for z in zipped]  # type: ignore
+    boxes = [z[1] for z in zipped]  # type: ignore
     return contours, boxes
 
 
@@ -177,6 +182,7 @@ def draw_lines(
 
 # =========================================================
 
+
 def draw_cells(
     image,
     cells,
@@ -187,10 +193,13 @@ def draw_cells(
         start=1,
     ):
         cv2.rectangle(img, (x, y), (x + w, y + h), (255, 0, 0), 2)
-        cv2.putText(img, str(idx), (x + 10, y + 35), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+        cv2.putText(img, str(idx), (x + 10, y + 35),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
     return img
 
 # =========================================================
+# Ensure border lines
+
 
 def ensure_border_lines(
     positions,
@@ -207,5 +216,7 @@ def ensure_border_lines(
     return positions
 
 # =========================================================
+
+
 def midpoint(a, b):
     return int(round((a + b) / 2))

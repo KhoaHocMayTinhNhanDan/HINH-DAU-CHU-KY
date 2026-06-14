@@ -39,12 +39,12 @@ from __future__ import annotations
 import cv2
 import numpy as np
 from config import (DETECTOR_H_RATIO, DETECTOR_V_RATIO, GRID_CLUSTER_DISTANCE,
-                    GRID_MIN_LINE_LENGTH, GRID_PROJECTION_RATIO, COLUMN_SEARCH_WINDOW_RATIO,
-                    ROW_SEARCH_WINDOW_RATIO)
+                    GRID_MIN_LINE_LENGTH, GRID_PROJECTION_RATIO,
+                    COLUMN_SEARCH_WINDOW_RATIO, ROW_SEARCH_WINDOW_RATIO)
 
 from itertools import combinations
 
-from utils import ( # type: ignore
+from utils import (  # type: ignore
     find_projection_peaks,
     ensure_border_lines,
 )
@@ -52,6 +52,8 @@ from utils import ( # type: ignore
 # --------------------------------------------------------
 # Cluster nearby positions
 # --------------------------------------------------------
+
+
 def cluster_positions(
     positions,
     threshold=12,
@@ -81,25 +83,17 @@ def cluster_positions(
     return centers
 
 # --------------------------------------------------------
-# Score
-# --------------------------------------------------------
-def score_position(
-    value,
-    target,
-):
-    """Higher is better."""
-    return -abs(value - target)
-
-# --------------------------------------------------------
 # GridDetector
 # --------------------------------------------------------
+
+
 class GridDetector:
     def __init__(self):
-        self.horizontal_ratio = DETECTOR_H_RATIO # type: ignore
-        self.vertical_ratio = DETECTOR_V_RATIO # type: ignore
-        self.cluster_distance = GRID_CLUSTER_DISTANCE # type: ignore
-        self.min_line_length = GRID_MIN_LINE_LENGTH # type: ignore
-        self.projection_ratio = GRID_PROJECTION_RATIO # type: ignore
+        self.horizontal_ratio = DETECTOR_H_RATIO  # type: ignore
+        self.vertical_ratio = DETECTOR_V_RATIO  # type: ignore
+        self.cluster_distance = GRID_CLUSTER_DISTANCE  # type: ignore
+        self.min_line_length = GRID_MIN_LINE_LENGTH  # type: ignore
+        self.projection_ratio = GRID_PROJECTION_RATIO  # type: ignore
 
     # ----------------------------------------------------
     def preprocess(
@@ -107,109 +101,108 @@ class GridDetector:
         image,
     ):
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        blur = cv2.GaussianBlur(gray, (5, 5), 0)
-        binary = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)[1]
+
+        # Cải tiến số 1: Đồng bộ CLAHE cho GridDetector
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        gray = clahe.apply(gray)
+
+        blur = cv2.GaussianBlur(gray, (3, 3), 0)
+        binary = cv2.threshold(
+            blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)[1]
+
         return binary
 
     # ----------------------------------------------------
-    def extract_horizontal(
-        self,
-        binary,
-    ):
+    def extract_horizontal(self, binary):
+        """
+        Sử dụng Multi-scale morphology để bắt được cả đường kẻ mảnh, 
+        đứt đoạn hoặc nhạt sau khi đã deskew.
+        """
         h, w = binary.shape
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (max(10, w // self.horizontal_ratio), 1))
-        horizontal = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
+        # Cải tiến: CLOSE trước OPEN để nối các đoạn đứt quãng của line mờ trước khi trích xuất
+        binary_closed = cv2.morphologyEx(
+            binary, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        horizontal = np.zeros_like(binary)
+
+        # Kết hợp nhiều kích thước kernel (từ dài đến ngắn)
+        # Ratio 40: bắt dòng dài rõ, 80: bắt dòng mờ/đứt
+        for ratio in [40, 60, 80]:
+            kernel = cv2.getStructuringElement(
+                cv2.MORPH_RECT, (max(10, w // ratio), 1))
+            # Dùng OPEN để trích xuất line
+            line_mask = cv2.morphologyEx(binary_closed, cv2.MORPH_OPEN, kernel)
+            horizontal = cv2.bitwise_or(horizontal, line_mask)
+
+        # Hậu xử lý để làm mịn đường kẻ trước khi tính projection
+        horizontal = cv2.morphologyEx(
+            horizontal, cv2.MORPH_CLOSE, np.ones((1, 15), np.uint8))
         return horizontal
 
     # ----------------------------------------------------
-    def extract_vertical(
-        self,
-        binary,
-    ):
+    def extract_vertical(self, binary):
+        """
+        Tương tự cho đường dọc.
+        """
         h, w = binary.shape
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(10, h // self.vertical_ratio)))
-        vertical = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
-        return vertical
-    
-    # ----------------------------------------------------
-    # Detect vertical line positions
-    # ----------------------------------------------------
-    def detect_vertical_positions(
-        self,
-        vertical
-    ):
-        xs = find_projection_peaks(vertical, axis=0, ratio=self.projection_ratio, min_length=self.min_line_length)
-        xs = cluster_positions(xs, threshold=self.cluster_distance) # type: ignore
-        xs = ensure_border_lines(xs, vertical.shape[1])
-        xs = sorted(xs)
-        return xs
+        # Cải tiến: CLOSE trước OPEN
+        binary_closed = cv2.morphologyEx(
+            binary, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        vertical = np.zeros_like(binary)
 
-    # ----------------------------------------------------
-    # Detect horizontal line positions
-    # ----------------------------------------------------
-    def detect_horizontal_positions(
-        self,
-        horizontal
-    ):
-        ys = find_projection_peaks(horizontal, axis=1, ratio=self.projection_ratio, min_length=self.min_line_length)
-        ys = cluster_positions(ys, threshold=self.cluster_distance) # type: ignore
-        ys = ensure_border_lines(ys, horizontal.shape[0])
-        ys = sorted(ys)
-        return ys
+        for ratio in [40, 60, 80]:
+            kernel = cv2.getStructuringElement(
+                cv2.MORPH_RECT, (1, max(10, h // ratio)))
+            line_mask = cv2.morphologyEx(binary_closed, cv2.MORPH_OPEN, kernel)
+            vertical = cv2.bitwise_or(vertical, line_mask)
+
+        vertical = cv2.morphologyEx(
+            vertical, cv2.MORPH_CLOSE, np.ones((15, 1), np.uint8))
+        return vertical
 
     # ----------------------------------------------------
     # Infer 2 columns
     # ----------------------------------------------------
-    def infer_columns(
-        self,
-        xs, width
-    ):
+    def infer_columns(self, xs, width):
         """
-        Tìm 3 đường dọc. Ưu tiên đường thực tế nếu nằm trong phạm vi cho phép (search window) 
-        quanh các vị trí chia đôi lý thuyết.
+        Xác định 3 đường dọc dựa trên template [0, 0.5, 1.0] và 'snap' vào peak thật.
         """
-        xs = cluster_positions(xs, threshold=self.cluster_distance) # type: ignore
-        xs = sorted(xs)
+        targets = [0, width / 2, width]
+        search_window = width * COLUMN_SEARCH_WINDOW_RATIO
 
-        # Biên trái/phải: snap nếu đường thực tế nằm sát mép (10% chiều rộng)
-        left = xs[0] if (len(xs) > 0 and xs[0] < width * 0.1) else 0
-        right = xs[-1] if (len(xs) > 0 and xs[-1] > width * 0.9) else width
+        best_xs = []
+        for target in targets:
+            # Tìm các peak thật nằm trong cửa sổ tìm kiếm quanh vị trí lý thuyết
+            candidates = [x for x in xs if abs(x - target) < search_window]
+            if candidates:
+                # Chọn peak gần vị trí lý thuyết nhất
+                best_x = min(candidates, key=lambda x: abs(x - target))
+                best_xs.append(int(best_x))
+            else:
+                # Nếu không thấy đường thật, sử dụng vị trí lý thuyết
+                best_xs.append(int(round(target)))
 
-        # Đường giữa: tìm trong khoảng +/- 15% chiều rộng quanh tâm
-        target_mid = width / 2 # type: ignore
-        search_window = width * COLUMN_SEARCH_WINDOW_RATIO # type: ignore
-        
-        candidates = [x for x in xs if abs(x - target_mid) < search_window]
-        middle = min(candidates, key=lambda x: abs(x - target_mid)) if candidates else target_mid
-
-        return sorted([int(left), int(middle), int(right)])
+        return sorted(list(set(best_xs)))
 
     # ----------------------------------------------------
     # Infer 3 rows
     # ----------------------------------------------------
     def infer_rows(self, ys, height):
         """
-        Tìm 4 đường ngang. Snap vào đường thực tế nếu gần các vị trí chia ba lý thuyết (target).
-        Sử dụng cửa sổ tìm kiếm hẹp để tránh bắt nhầm nét chữ ký dài.
+        Xác định 4 đường ngang dựa trên template [0, 1/3, 2/3, 1.0] và 'snap' vào peak thật.
         """
-        ys = cluster_positions(ys, threshold=self.cluster_distance) # type: ignore
-        ys = sorted(ys)
+        targets = [0, height / 3, 2 * height / 3, height]
+        search_window = height * ROW_SEARCH_WINDOW_RATIO
 
-        # Biên trên/dưới: snap nếu nằm sát mép (10% chiều cao)
-        top = ys[0] if (len(ys) > 0 and ys[0] < height * 0.1) else 0
-        bottom = ys[-1] if (len(ys) > 0 and ys[-1] > height * 0.9) else height
+        best_ys = []
+        for target in targets:
+            candidates = [y for y in ys if abs(y - target) < search_window]
+            if candidates:
+                best_y = min(candidates, key=lambda y: abs(y - target))
+                best_ys.append(int(best_y))
+            else:
+                best_ys.append(int(round(target)))
 
-        # Các đường chia 3: tìm trong khoảng +/- 12% chiều cao quanh các mốc 1/3 và 2/3
-        target1, target2 = height / 3, 2 * height / 3 # type: ignore
-        search_window = height * ROW_SEARCH_WINDOW_RATIO # type: ignore
-
-        c1 = [y for y in ys if abs(y - target1) < search_window]
-        row1 = min(c1, key=lambda y: abs(y - target1)) if c1 else target1 # type: ignore
-
-        c2 = [y for y in ys if abs(y - target2) < search_window]
-        row2 = min(c2, key=lambda y: abs(y - target2)) if c2 else target2
-
-        return sorted([int(top), int(row1), int(row2), int(bottom)])
+        return sorted(list(set(best_ys)))
 
     # ----------------------------------------------------
     # Validate grid
@@ -281,11 +274,22 @@ class GridDetector:
         binary = self.preprocess(image)
         horizontal = self.extract_horizontal(binary)
         vertical = self.extract_vertical(binary)
-        xs = self.detect_vertical_positions(vertical)
-        ys = self.detect_horizontal_positions(horizontal)
+
         h, w = binary.shape
-        xs = self.infer_columns(xs, w)
-        ys = self.infer_rows(ys, h)
+
+        # 1. Tìm tất cả các peaks tiềm năng từ projection sau morphology
+        raw_xs = find_projection_peaks(
+            vertical, axis=0, ratio=self.projection_ratio, min_length=self.min_line_length)
+        raw_xs = cluster_positions(raw_xs, threshold=self.cluster_distance)
+
+        raw_ys = find_projection_peaks(
+            horizontal, axis=1, ratio=self.projection_ratio, min_length=self.min_line_length)
+        raw_ys = cluster_positions(raw_ys, threshold=self.cluster_distance)
+
+        # 2. Suy luận 2 cột, 3 hàng (khung cố định) và "snap" nhẹ vào các peak thật
+        xs = self.infer_columns(raw_xs, w)
+        ys = self.infer_rows(raw_ys, h)
+
         cells = self.generate_cells(xs, ys)
         return {"xs": xs, "ys": ys, "cells": cells, "horizontal": horizontal, "vertical": vertical, "binary": binary}
 
@@ -309,5 +313,6 @@ class GridDetector:
             idx = cell["id"]
             x, y, w, h = cell["bbox"]
             cv2.rectangle(debug, (x, y), (x + w, y + h), (255, 0, 0), 2)
-            cv2.putText(debug, str(idx), (x + 10, y + 35), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+            cv2.putText(debug, str(idx), (x + 10, y + 35),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
         return debug
