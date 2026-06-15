@@ -60,7 +60,7 @@ ROW_SEARCH_WINDOW_RATIO = 0.12
 # Giúp ảnh đầu ra không bị quá sát nét mực và trông tự nhiên hơn
 # - Tăng: Ảnh kết quả có nhiều khoảng trắng xung quanh hơn.
 # - Giảm: Ảnh bị cắt sát vào nét mực hơn.
-PADDING = 20
+PADDING = 30
 
 # Ngưỡng diện tích tối thiểu (tính bằng pixel) để một thành phần liên thông được công nhận là chữ ký
 # Các vùng có diện tích nhỏ hơn ngưỡng này sẽ bị coi là nhiễu và bị loại bỏ

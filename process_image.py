@@ -79,12 +79,23 @@ def process_signature_extraction(image_path):
 
     extractor = SignatureExtractor()
 
+    # Lấy thông tin ngữ cảnh để crop signature với padding thực thụ
+    rotated_page = det_res.get("rotated", table)
+    off_x, off_y = det_res.get("table_offset", (0, 0))
+
     for cell in grid_res["cells"]:
         idx = cell["id"]
         x, y, w, h = cell["bbox"]
-        roi = table[y:y+h, x:x+w]
 
-        ext_res = extractor.extract(roi, cell_id=idx)
+        # Tính toán vị trí tuyệt đối của ô trong trang đã xoay
+        cell_bbox_in_page = (x + off_x, y + off_y, w, h)
+
+        # Thực hiện trích xuất dựa trên ngữ cảnh trang giấy để PADDING có hiệu lực
+        ext_res = extractor.extract(
+            rotated_page,
+            cell_id=idx,
+            cell_bbox=cell_bbox_in_page
+        )
 
         results["signatures"].append({
             "id": idx,
@@ -120,12 +131,20 @@ def save_results(results, output_path, result_prefix="", debug_prefix="", source
         with open(src, 'rb') as f_src, open(dst, 'wb') as f_dst:
             f_dst.write(f_src.read())
 
-    # 1. Lưu các chữ ký trích xuất được
+    # Xác định định dạng ảnh đầu ra dựa trên file gốc (mặc định là .png nếu không xác định được)
+    output_ext = ".png"
+    if source_path:
+        file_ext = Path(source_path).suffix.lower()
+        # Kiểm tra xem định dạng có nằm trong danh sách hỗ trợ của OpenCV không
+        if file_ext in {'.jpg', '.jpeg', '.png', '.bmp', '.webp', '.tiff'}:
+            output_ext = file_ext
+
+    # 1. Lưu các chữ ký trích xuất được với định dạng tương ứng
     for item in results["signatures"]:
         if item["image"] is not None:
-            filename = f"{result_prefix}result_signature_{item['id']}.png"
+            filename = f"{result_prefix}result_signature_{item['id']}{output_ext}"
             save_path = get_long_path(os.path.join(output_path, filename))
-            _, buffer = cv2.imencode(".png", item["image"])
+            _, buffer = cv2.imencode(output_ext, item["image"])
             buffer.tofile(save_path)
 
     # 2. Xử lý ảnh Debug nếu chế độ DEBUG_MODE bật

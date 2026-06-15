@@ -420,26 +420,43 @@ class SignatureExtractor:
         self,
         image,  # Thêm tham số cell_id để đặt tên file debug
         cell_id=None,
+        # Tọa độ của ô trong 'image' (nếu 'image' là ảnh lớn như trang giấy)
+        cell_bbox=None,
     ):
         """
         API chính.
         """
-        data = self.build_mask(image)
+        # Nếu có cell_bbox, ta trích xuất ROI để phân tích nhưng giữ image gốc để crop cuối cùng
+        if cell_bbox is not None:
+            cx, cy, cw, ch = cell_bbox
+            roi = image[cy:cy+ch, cx:cx+cw]
+        else:
+            roi = image
+
+        data = self.build_mask(roi)
         mask = data["mask"]
-        result = self.remove_table_lines(image, mask)
+        result = self.remove_table_lines(roi, mask)
         cleaned = self.remove_noise(result["mask"])
 
         components, debug_comp = self.analyze_components(
-            cleaned, image.shape, cell_id=cell_id, image=image)
-        bbox = self.merge_nearby_components(components, image.shape)
+            cleaned, roi.shape, cell_id=cell_id, image=roi)
+        bbox = self.merge_nearby_components(components, roi.shape)
 
         if bbox is None:
             return {"signature": None, "bbox": None, "mask": cleaned, "debug_components": debug_comp}
 
-        signature = self.crop(image, bbox)
+        # Bước quan trọng: Nếu có context ảnh lớn, ta tính toán lại tọa độ để crop có PADDING thực thụ
+        if cell_bbox is not None:
+            sx, sy, sw, sh = bbox
+            # Chuyển tọa độ signature từ relative sang tuyệt đối trong ảnh lớn
+            global_bbox = (cx + sx, cy + sy, sw, sh)
+            signature = self.crop(image, global_bbox)
+        else:
+            signature = self.crop(roi, bbox)
+
         return {
             "signature": signature,
-            "bbox": bbox,
+            "bbox": bbox,  # Trả về bbox tương đối với ô để phục vụ vẽ debug
             "mask": cleaned,
             "debug_components": debug_comp
         }

@@ -207,7 +207,7 @@ class TableDetector:
         x1, x2 = max(0, x), min(w_img, x + w_box)
         warped = rotated[y1:y2, x1:x2]
 
-        return warped, pts_ordered, angle
+        return warped, pts_ordered, angle, (x1, y1), rotated
 
     # ==================================================
     def detect(
@@ -227,7 +227,9 @@ class TableDetector:
             "contour": None,
             "method": None,
             "points": None,
-            "angle": 0.0
+            "angle": 0.0,
+            "table_offset": (0, 0),
+            "rotated": None
         }
 
         contours = self.find_table_contour(table_mask)
@@ -273,11 +275,13 @@ class TableDetector:
             res["table"] = rotated[y1:y2, x1:x2]
             res["points"] = pts_ordered
             res["angle"] = angle
+            res["table_offset"] = (x1, y1)
+            res["rotated"] = rotated
             res["method"] = "deskew_from_corners"
             return res
 
         # Fallback: Nếu không tìm thấy 4 góc rõ ràng, dùng minAreaRect (Deskew truyền thống)
-        deskewed, deskew_box, angle = self.deskew_crop(
+        deskewed, deskew_box, angle, offset, rotated_full = self.deskew_crop(
             image,
             table,
         )
@@ -285,6 +289,8 @@ class TableDetector:
         res["deskew_box"] = deskew_box
         res["points"] = deskew_box
         res["angle"] = angle
+        res["table_offset"] = offset
+        res["rotated"] = rotated_full
         res["method"] = "deskew"
         return res
 
